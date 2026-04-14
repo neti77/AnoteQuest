@@ -1,42 +1,54 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 export default function Onboard() {
   const [username, setUsername] = useState("");
   const navigate = useNavigate();
 
-  const continueToApp = () => {
-    if (username.trim()) {
-      localStorage.setItem("anotequest_username", username);
+  useEffect(() => {
+    const savedName = localStorage.getItem("anotequest_username");
+    if (savedName?.trim()) {
+      navigate("/app", { replace: true });
     }
-    navigate("/app");
+  }, [navigate]);
+
+  const continueToApp = () => {
+    const finalName = username.trim();
+    if (!finalName) {
+      return;
+    }
+
+    localStorage.setItem("anotequest_username", finalName);
+    navigate("/app", { replace: true });
   };
 
   return (
-    <main className="min-h-screen flex items-center justify-center px-6">
-      <div className="max-w-md w-full text-center">
-        <h2 className="text-3xl font-bold mb-4">Choose a username</h2>
-
-        <p className="text-gray-500 mb-6">
-          Save your workspace and access it anywhere.
-        </p>
+    <main className="min-h-screen flex items-center justify-center bg-background px-6">
+      <div className="w-full max-w-md">
+        <h1 className="mb-6 text-center text-3xl font-semibold tracking-tight">
+          what should we call you
+        </h1>
 
         <input
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          placeholder="username"
-          className="w-full border rounded-xl px-4 py-3 mb-4"
+          placeholder="name"
+          className="mb-4 h-12 w-full rounded-xl border border-border bg-background px-4 text-base outline-none transition-colors focus:border-primary"
+          maxLength={20}
+          autoFocus
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              continueToApp();
+            }
+          }}
         />
 
-        <button onClick={continueToApp} className="btn-primary w-full mb-3">
-          Continue
-        </button>
-
         <button
-          onClick={() => navigate("/app")}
-          className="text-sm text-gray-400"
+          onClick={continueToApp}
+          className="h-12 w-full rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={!username.trim()}
         >
-          Skip for now
+          Continue
         </button>
       </div>
     </main>

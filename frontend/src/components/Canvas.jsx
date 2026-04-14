@@ -120,7 +120,7 @@ export const Canvas = ({
       width: Math.max(prev.width, targetWidth),
       height: Math.max(prev.height, targetHeight),
     }));
-  }, [notes, stickers, noteStickers, images, tables, todos]);
+  }, [notes, stickers, noteStickers, images, tables, todos, sources]);
 
   // Zoom handlers
   const handleZoom = useCallback((delta, clientX, clientY) => {

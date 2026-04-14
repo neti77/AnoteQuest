@@ -151,6 +151,98 @@ export const DrawingCanvas = ({ canvasSize, drawings, setDrawings, onPan, isActi
     }
   };
 
+  const drawStroke = useCallback((pos) => {
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!ctx || currentPath.length === 0) return;
+    
+    if (isEraser) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.strokeStyle = 'rgba(0,0,0,1)';
+      // Eraser is intentionally larger than brush to clear strokes more easily
+      ctx.lineWidth = brushSize * 3;
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = brushSize;
+    }
+    
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    const prevPoint = currentPath[currentPath.length - 1];
+    ctx.moveTo(prevPoint.x, prevPoint.y);
+    ctx.lineTo(pos.x, pos.y);
+    ctx.stroke();
+  }, [brushSize, color, currentPath, isEraser]);
+
+  const createArrowPath = useCallback((start, end) => {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = Math.sqrt(dx * dx + dy * dy);
+    if (!length) return [start, end];
+
+    const ux = dx / length;
+    const uy = dy / length;
+    const headLength = 12 + brushSize; // scale arrow head a bit with brush size
+    const angle = Math.PI / 7; // about 25 degrees
+
+    const tip = end;
+
+    const leftX =
+      tip.x - headLength * (ux * Math.cos(angle) + uy * Math.sin(angle));
+    const leftY =
+      tip.y - headLength * (uy * Math.cos(angle) - ux * Math.sin(angle));
+
+    const rightX =
+      tip.x - headLength * (ux * Math.cos(-angle) + uy * Math.sin(-angle));
+    const rightY =
+      tip.y - headLength * (uy * Math.cos(-angle) - ux * Math.sin(-angle));
+
+    return [
+      start,
+      end,
+      { x: leftX, y: leftY },
+      end,
+      { x: rightX, y: rightY },
+    ];
+  }, [brushSize]);
+
+  const createEllipsePath = useCallback((start, end) => {
+    const centerX = (start.x + end.x) / 2;
+    const centerY = (start.y + end.y) / 2;
+    const rx = Math.abs(end.x - start.x) / 2;
+    const ry = Math.abs(end.y - start.y) / 2;
+    const steps = 32;
+    const points = [];
+
+    if (rx === 0 && ry === 0) {
+      return [start, end];
+    }
+
+    for (let i = 0; i <= steps; i++) {
+      const t = (i / steps) * Math.PI * 2;
+      points.push({
+        x: centerX + rx * Math.cos(t),
+        y: centerY + ry * Math.sin(t),
+      });
+    }
+
+    return points;
+  }, []);
+
+  const createShapePath = useCallback((type, start, end) => {
+    switch (type) {
+      case 'line':
+        return [start, end];
+      case 'arrow':
+        return createArrowPath(start, end);
+      case 'ellipse':
+        return createEllipsePath(start, end);
+      default:
+        return [start, end];
+    }
+  }, [createArrowPath, createEllipsePath]);
+
   // Touch handlers for iPad
   const handleTouchStart = useCallback((e) => {
     if (!isActive) return;
@@ -179,14 +271,13 @@ export const DrawingCanvas = ({ canvasSize, drawings, setDrawings, onPan, isActi
         y: (touch1.clientY + touch2.clientY) / 2
       };
     }
-  }, [getPosition, isActive]);
+  }, [drawingTool, getPosition, isActive]);
 
   const handleTouchMove = useCallback((e) => {
     if (!isActive) return;
     const touchCount = e.touches.length;
     
     if (touchCount === 1 && isDrawing && !isPanning) {
-      // For straight-line/shape tools we only care about final endpoint
       if (drawingTool && drawingTool !== 'freehand') {
         return;
       }
@@ -215,7 +306,7 @@ export const DrawingCanvas = ({ canvasSize, drawings, setDrawings, onPan, isActi
       }
       touchStateRef.current.lastPanPosition = currentCenter;
     }
-  }, [isDrawing, isPanning, getPosition, onPan, isActive]);
+  }, [drawStroke, drawingTool, getPosition, isActive, isDrawing, isPanning, onPan]);
 
   const handleTouchEnd = useCallback((e) => {
     if (!isActive) return;
@@ -249,99 +340,7 @@ export const DrawingCanvas = ({ canvasSize, drawings, setDrawings, onPan, isActi
       setIsPanning(false);
       touchStateRef.current.lastPanPosition = null;
     }
-  }, [isDrawing, isPanning, currentPath, color, brushSize, isEraser, setDrawings, isActive, drawingTool, getPosition]);
-
-  const drawStroke = (pos) => {
-    const ctx = canvasRef.current?.getContext('2d');
-    if (!ctx || currentPath.length === 0) return;
-    
-    if (isEraser) {
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.strokeStyle = 'rgba(0,0,0,1)';
-      // Eraser is intentionally larger than brush to clear strokes more easily
-      ctx.lineWidth = brushSize * 3;
-    } else {
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = brushSize;
-    }
-    
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    const prevPoint = currentPath[currentPath.length - 1];
-    ctx.moveTo(prevPoint.x, prevPoint.y);
-    ctx.lineTo(pos.x, pos.y);
-    ctx.stroke();
-  };
-
-  const createShapePath = (type, start, end) => {
-    switch (type) {
-      case 'line':
-        return [start, end];
-      case 'arrow':
-        return createArrowPath(start, end);
-      case 'ellipse':
-        return createEllipsePath(start, end);
-      default:
-        return [start, end];
-    }
-  };
-
-  const createArrowPath = (start, end) => {
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const length = Math.sqrt(dx * dx + dy * dy);
-    if (!length) return [start, end];
-
-    const ux = dx / length;
-    const uy = dy / length;
-    const headLength = 12 + brushSize; // scale arrow head a bit with brush size
-    const angle = Math.PI / 7; // about 25 degrees
-
-    const tip = end;
-
-    const leftX =
-      tip.x - headLength * (ux * Math.cos(angle) + uy * Math.sin(angle));
-    const leftY =
-      tip.y - headLength * (uy * Math.cos(angle) - ux * Math.sin(angle));
-
-    const rightX =
-      tip.x - headLength * (ux * Math.cos(-angle) + uy * Math.sin(-angle));
-    const rightY =
-      tip.y - headLength * (uy * Math.cos(-angle) - ux * Math.sin(-angle));
-
-    return [
-      start,
-      end,
-      { x: leftX, y: leftY },
-      end,
-      { x: rightX, y: rightY },
-    ];
-  };
-
-  const createEllipsePath = (start, end) => {
-    const centerX = (start.x + end.x) / 2;
-    const centerY = (start.y + end.y) / 2;
-    const rx = Math.abs(end.x - start.x) / 2;
-    const ry = Math.abs(end.y - start.y) / 2;
-    const steps = 32;
-    const points = [];
-
-    if (rx === 0 && ry === 0) {
-      return [start, end];
-    }
-
-    for (let i = 0; i <= steps; i++) {
-      const t = (i / steps) * Math.PI * 2;
-      points.push({
-        x: centerX + rx * Math.cos(t),
-        y: centerY + ry * Math.sin(t),
-      });
-    }
-
-    return points;
-  };
+  }, [isDrawing, isPanning, currentPath, color, brushSize, isEraser, setDrawings, isActive, drawingTool, getPosition, createShapePath]);
 
   const finishDrawing = () => {
     if (isDrawing && currentPath.length > 1) {

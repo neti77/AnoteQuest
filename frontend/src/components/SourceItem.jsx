@@ -156,7 +156,7 @@ export const SourceItem = React.memo(function SourceItem({
     if (!source.previewImage) {
       fetchPreview();
     }
-  }, [getHref, videoInfo, previewImage, previewLoading, source.id, source.previewImage, source.title, source.description, updateSource, isOffline]);
+  }, [getHref, videoInfo, previewImage, previewLoading, source.id, source.previewImage, source.title, source.description, source.url, updateSource, isOffline]);
 
   const handleOpen = () => {
     if (!getHref) return;

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useMemo } from 'react';
 import Draggable from 'react-draggable';
 import {
   ArrowRight,
@@ -41,7 +41,7 @@ export const StickerItem = React.memo(({
   const [isResizing, setIsResizing] = useState(false);
   const lastDragPosRef = useRef({ x: 0, y: 0 });
 
-  const size = sticker.size || { width: 48, height: 48 };
+  const size = useMemo(() => sticker.size || { width: 48, height: 48 }, [sticker.size]);
   const color = sticker.color || '#3b82f6';
 
   const handleRotate = () => {
@@ -169,4 +169,3 @@ export const StickerItem = React.memo(({
 
 StickerItem.displayName = 'StickerItem';
 export default StickerItem;
-

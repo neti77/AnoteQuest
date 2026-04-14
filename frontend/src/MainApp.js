@@ -66,6 +66,11 @@ function App() {
   const [history, setHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const isUndoRedo = useRef(false);
+  const historyIndexRef = useRef(-1);
+
+  useEffect(() => {
+    historyIndexRef.current = historyIndex;
+  }, [historyIndex]);
 
   // Load data from localStorage on mount
 useEffect(() => {
@@ -254,7 +259,7 @@ useEffect(() => {
     };
 
     setHistory(prev => {
-      const newHistory = prev.slice(0, historyIndex + 1);
+      const newHistory = prev.slice(0, historyIndexRef.current + 1);
       newHistory.push(state);
       // Keep only last 10 states
       if (newHistory.length > 10) newHistory.shift();
@@ -296,30 +301,6 @@ useEffect(() => {
       setHistoryIndex(prev => prev + 1);
     }
   }, [history, historyIndex]);
-
-  // Calculate stats and check for unlocks
-  useEffect(() => {
-    if (!isLoaded) return;
-    
-    const totalNotes = notes.length;
-    const totalWords = notes.reduce((sum, note) => {
-      const wordCount = note.content?.trim().split(/\s+/).filter(w => w.length > 0).length || 0;
-      return sum + wordCount;
-    }, 0);
-
-    const xp = (totalNotes * 10) + Math.floor(totalWords / 10);
-    const level = Math.floor(xp / 100) + 1;
-
-    setStats(prev => ({
-      ...prev,
-      totalNotes,
-      totalWords,
-      xp,
-      level
-    }));
-
-    checkCharacterUnlocks(totalNotes, totalWords, xp, stats.timeSpent);
-  }, [notes, isLoaded]);
 
   const checkCharacterUnlocks = useCallback((totalNotes, totalWords, xp, timeSpent) => {
     const characterTypes = [
@@ -364,6 +345,30 @@ useEffect(() => {
       return updated;
     });
   }, []);
+
+  // Calculate stats and check for unlocks
+  useEffect(() => {
+    if (!isLoaded) return;
+    
+    const totalNotes = notes.length;
+    const totalWords = notes.reduce((sum, note) => {
+      const wordCount = note.content?.trim().split(/\s+/).filter(w => w.length > 0).length || 0;
+      return sum + wordCount;
+    }, 0);
+
+    const xp = (totalNotes * 10) + Math.floor(totalWords / 10);
+    const level = Math.floor(xp / 100) + 1;
+
+    setStats(prev => ({
+      ...prev,
+      totalNotes,
+      totalWords,
+      xp,
+      level
+    }));
+
+    checkCharacterUnlocks(totalNotes, totalWords, xp, stats.timeSpent);
+  }, [notes, isLoaded, checkCharacterUnlocks, stats.timeSpent]);
 
   const handleNameSubmit = useCallback((name) => {
     setUserName(name);

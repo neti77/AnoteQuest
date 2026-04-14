@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Lock } from 'lucide-react';
 import { Button } from './ui/button';
@@ -27,7 +27,7 @@ export const CharacterRoamer = ({ character, updateCharacter, canvasRef, userNam
   const [message, setMessage] = useState(null);
   const [showMessage, setShowMessage] = useState(false);
 
-  const CHARACTER_MESSAGES = getCharacterMessages(userName);
+  const characterMessages = useMemo(() => getCharacterMessages(userName), [userName]);
 
   useEffect(() => {
     if (!canvasRef.current) return;
@@ -65,12 +65,12 @@ export const CharacterRoamer = ({ character, updateCharacter, canvasRef, userNam
 
   useEffect(() => {
     updateCharacter(character.id, { position });
-  }, [position]);
+  }, [character.id, position, updateCharacter]);
 
   // Random message display
   useEffect(() => {
     const messageInterval = setInterval(() => {
-      const randomMessage = CHARACTER_MESSAGES[Math.floor(Math.random() * CHARACTER_MESSAGES.length)];
+      const randomMessage = characterMessages[Math.floor(Math.random() * characterMessages.length)];
       setMessage(randomMessage);
       setShowMessage(true);
 
@@ -80,7 +80,7 @@ export const CharacterRoamer = ({ character, updateCharacter, canvasRef, userNam
     }, 15000 + Math.random() * 15000); // Random between 15-30 seconds
 
     return () => clearInterval(messageInterval);
-  }, []);
+  }, [characterMessages]);
 
   const handleCageToggle = () => {
     updateCharacter(character.id, { caged: !character.caged });

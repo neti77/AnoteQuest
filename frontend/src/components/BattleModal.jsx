@@ -211,6 +211,39 @@ export const BattleModal = ({ onClose, onWin, onLose, playerStats }) => {
     setShowResult(false);
   };
 
+  const nextQuestion = useCallback(() => {
+    if (questionNumber >= totalQuestions) {
+      // Game over
+      if (playerScore + (selectedAnswer === currentQuestion?.correct ? 1 : 0) > botScore) {
+        setGameState('won');
+        onWin();
+      } else if (playerScore + (selectedAnswer === currentQuestion?.correct ? 1 : 0) < botScore + (selectedAnswer !== currentQuestion?.correct && Math.random() < 0.6 ? 1 : 0)) {
+        setGameState('lost');
+        onLose();
+      } else {
+        // Tie - give to player
+        setGameState('won');
+        onWin();
+      }
+    } else {
+      setQuestionNumber(n => n + 1);
+      setCurrentQuestion(getRandomQuestion());
+      setTimeLeft(15);
+      setSelectedAnswer(null);
+      setShowResult(false);
+    }
+  }, [botScore, currentQuestion, getRandomQuestion, onLose, onWin, playerScore, questionNumber, selectedAnswer, totalQuestions]);
+
+  const handleTimeout = useCallback(() => {
+    setShowResult(true);
+    // Bot gets the point on timeout
+    setBotScore(s => s + 1);
+    
+    setTimeout(() => {
+      nextQuestion();
+    }, 2000);
+  }, [nextQuestion]);
+
   // Timer
   useEffect(() => {
     if (gameState !== 'playing' || showResult) return;
@@ -222,17 +255,7 @@ export const BattleModal = ({ onClose, onWin, onLose, playerStats }) => {
 
     const timer = setTimeout(() => setTimeLeft(t => t - 1), 1000);
     return () => clearTimeout(timer);
-  }, [timeLeft, gameState, showResult]);
-
-  const handleTimeout = () => {
-    setShowResult(true);
-    // Bot gets the point on timeout
-    setBotScore(s => s + 1);
-    
-    setTimeout(() => {
-      nextQuestion();
-    }, 2000);
-  };
+  }, [timeLeft, gameState, showResult, handleTimeout]);
 
   const handleAnswer = (answerIndex) => {
     if (selectedAnswer !== null || showResult) return;
@@ -254,29 +277,6 @@ export const BattleModal = ({ onClose, onWin, onLose, playerStats }) => {
     setTimeout(() => {
       nextQuestion();
     }, 2000);
-  };
-
-  const nextQuestion = () => {
-    if (questionNumber >= totalQuestions) {
-      // Game over
-      if (playerScore + (selectedAnswer === currentQuestion?.correct ? 1 : 0) > botScore) {
-        setGameState('won');
-        onWin();
-      } else if (playerScore + (selectedAnswer === currentQuestion?.correct ? 1 : 0) < botScore + (selectedAnswer !== currentQuestion?.correct && Math.random() < 0.6 ? 1 : 0)) {
-        setGameState('lost');
-        onLose();
-      } else {
-        // Tie - give to player
-        setGameState('won');
-        onWin();
-      }
-    } else {
-      setQuestionNumber(n => n + 1);
-      setCurrentQuestion(getRandomQuestion());
-      setTimeLeft(15);
-      setSelectedAnswer(null);
-      setShowResult(false);
-    }
   };
 
   const getCategoryEmoji = (category) => {

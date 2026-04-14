@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useEffect } from 'react';
+import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import Draggable from 'react-draggable';
 import { Trash2, GripVertical, FolderOpen, Palette, Check, Image as ImageIcon, X, Maximize2, Link2, Expand, Copy, Bold, Italic, Search, Type } from 'lucide-react';
 import { Card } from './ui/card';
@@ -116,7 +116,7 @@ export const NoteCard = React.memo(({
   };
 
   const colorScheme = NOTE_COLORS.find(c => c.name === note.color) || NOTE_COLORS[0];
-  const noteSize = note.size || { width: 320, height: 280 };
+  const noteSize = useMemo(() => note.size || { width: 320, height: 280 }, [note.size]);
 
   const handleDragStop = (e, data) => {
     updateNote(note.id, {

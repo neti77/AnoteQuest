@@ -1,0 +1,34 @@
+version: '3.8'
+services:
+  # Your existing Frontend
+  frontend:
+    build: .
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+  # Your new Backend API
+  backend:
+    image: node:18-slim
+    working_dir: /app
+    volumes:
+      - ./backend:/app
+    command: npm run dev
+    ports:
+      - "3000:3000"
+    environment:
+      - MONGO_URI=mongodb://db:27017/anote-quest
+    depends_on:
+      - db
+
+  # The MongoDB Database
+  db:
+    image: mongo:latest
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+
+volumes:
+  mongo-data:

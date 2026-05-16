@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Moon, Sun, BookOpen, Swords, Crown, Pencil, Search, Undo2, Redo2, X, Download, FileText, Folder, ChevronDown, FolderPlus, Home, Check, Trash2 } from 'lucide-react';
+import { Moon, Sun, BookOpen, Swords, Crown, Pencil, Search, Undo2, Redo2, X, Download, FileText, Folder, ChevronDown, FolderPlus, Home, Check, Trash2, LogOut } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
@@ -41,6 +41,7 @@ export const Header = ({
   deleteFolder,
   showFolderView,
   setShowFolderView,
+  onLogout,
 }) => {
   const { theme, setTheme } = useTheme();
   const [showSearch, setShowSearch] = useState(false);
@@ -371,6 +372,18 @@ export const Header = ({
               <Crown className="h-3 w-3" />
               Pro
             </Badge>
+          )}
+
+          {onLogout && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onLogout}
+              className="gap-1.5 h-8"
+            >
+              <LogOut className="h-4 w-4" />
+              <span className="hidden sm:inline">Log out</span>
+            </Button>
           )}
 
           {/* Theme Toggle */}

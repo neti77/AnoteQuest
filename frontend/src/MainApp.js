@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { syncAll, getToken } from './lib/authSync';
 import { Toaster } from './components/ui/sonner';
 import Header from './components/Header';
 import Canvas from './components/Canvas';
@@ -14,6 +17,7 @@ import { ScrollArea } from './components/ui/scroll-area';
 import { Trash2, RotateCcw } from 'lucide-react';
 
 function App() {
+  const navigate = useNavigate();
   const [notes, setNotes] = useState([]);
   const [folders, setFolders] = useState([]);
   const [activeFolder, setActiveFolder] = useState(null);
@@ -44,6 +48,10 @@ function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [drawings, setDrawings] = useState([]);
   const timeIntervalRef = useRef(null);
+  const syncTimerRef = useRef(null);
+  const syncInFlightRef = useRef(false);
+  const syncDirtyRef = useRef(false);
+  const lastSyncAtRef = useRef(0);
   const [isLoaded, setIsLoaded] = useState(false);
   const [trash, setTrash] = useState([]);
   const isDrawingMode = !!drawingTool;
@@ -81,10 +89,14 @@ useEffect(() => {
       return raw ? JSON.parse(raw) : [];
     };
 
+    const token = getToken();
+
+    const notesKey = token && localStorage.getItem('userNotes') ? 'userNotes' : 'anotequest_notes';
+
     setNotes(
-      load('anotequest_notes').map(n => ({
+      load(notesKey).map((n) => ({
         ...n,
-        position: safePosition(n.position)
+        position: safePosition(n.position),
       }))
     );
 
@@ -186,9 +198,48 @@ useEffect(() => {
     if (!isLoaded) return;
     const timeout = setTimeout(() => {
       localStorage.setItem('anotequest_notes', JSON.stringify(notes));
+      if (getToken()) localStorage.setItem('userNotes', JSON.stringify(notes));
     }, 500);
     return () => clearTimeout(timeout);
   }, [notes, isLoaded]);
+
+  const scheduleServerSync = useCallback((reason = 'notes-changed') => {
+    if (!getToken()) return;
+    syncDirtyRef.current = true;
+
+    // Debounce changes; never sync more often than every 30s
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(async () => {
+      if (!syncDirtyRef.current) return;
+      if (syncInFlightRef.current) return;
+
+      const now = Date.now();
+      if (now - lastSyncAtRef.current < 30_000) {
+        scheduleServerSync('rate-limit');
+        return;
+      }
+
+      syncInFlightRef.current = true;
+      try {
+        await syncAll(notes);
+        lastSyncAtRef.current = Date.now();
+        syncDirtyRef.current = false;
+      } catch (e) {
+        // keep dirty so we can retry later
+        console.warn('Background sync failed:', e?.message || e);
+      } finally {
+        syncInFlightRef.current = false;
+      }
+    }, 5000);
+  }, [notes]);
+
+  // Schedule background sync when notes change (no constant polling)
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!getToken()) return;
+    scheduleServerSync();
+    return () => {};
+  }, [notes, isLoaded, scheduleServerSync]);
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -744,6 +795,23 @@ useEffect(() => {
   }, [todos, activeFolder]);
 
 
+  const handleLogout = useCallback(async () => {
+    try {
+      if (getToken()) {
+        toast.loading('Syncing...');
+        await syncAll(notes);
+        toast.dismiss();
+      }
+    } catch (e) {
+      toast.dismiss();
+      toast.error(e?.message || 'Final sync failed');
+    } finally {
+      localStorage.clear();
+      navigate('/login', { replace: true });
+    }
+  }, [notes, navigate]);
+
+
   if (!isLoaded) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-background">
@@ -754,7 +822,8 @@ useEffect(() => {
 
   return (
     <div className="h-screen overflow-hidden flex flex-col bg-background pt-14">
-      <Header 
+
+      <Header
         stats={stats}
         isPremium={isPremium}
         isDrawingMode={isDrawingMode}
@@ -775,6 +844,7 @@ useEffect(() => {
         deleteFolder={deleteFolder}
         showFolderView={showFolderView}
         setShowFolderView={setShowFolderView}
+      onLogout={handleLogout}
       />
       
       {/* Folder View Modal */}

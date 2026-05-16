@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { useTheme } from "next-themes";
+import { isLoggedIn } from "../lib/authSync";
 
 export default function Landing() {
   const { theme } = useTheme();
@@ -26,10 +27,10 @@ export default function Landing() {
 
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
           <Link
-            to="/app"
+            to={isLoggedIn() ? "/app" : "/login"}
             className="inline-flex items-center justify-center rounded bg-indigo-600 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
           >
-            Get started for free
+            {isLoggedIn() ? "Open app" : "Get started"}
           </Link>
         </div>
       </div>

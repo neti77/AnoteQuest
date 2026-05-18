@@ -1,10 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Card } from '../components/ui/card';
 import { toast } from 'sonner';
-import { login, signup, notesFromServer } from '../lib/authSync';
+import { login, signup, notesFromServer, cacheUserDataToLocalStorage, isLoggedIn } from '../lib/authSync';
 
 export default function Login() {
   const navigate = useNavigate();
@@ -14,6 +14,10 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
 
   const title = useMemo(() => (mode === 'login' ? 'Log in' : 'Create account'), [mode]);
+
+  useEffect(() => {
+    if (isLoggedIn()) navigate('/app', { replace: true });
+  }, [navigate]);
 
   async function onSubmit(e) {
     e.preventDefault();
@@ -33,13 +37,39 @@ export default function Login() {
       localStorage.setItem('token', data.token);
       localStorage.setItem('userId', data.userId);
 
+      // Reset any previous user's cached state to prevent cross-account mixing
+      const resetKeys = [
+        'userData',
+        'userNotes',
+        'anotequest_notes',
+        'anotequest_folders',
+        'anotequest_images',
+        'anotequest_note_stickers',
+        'anotequest_todos',
+        'anotequest_characters',
+        'anotequest_sources',
+        'anotequest_tables',
+        'anotequest_drawings',
+        'anotequest_trash',
+        'anotequest_stats',
+        'anotequest_stickers',
+        'anotequest_username',
+        'theme',
+      ];
+      for (const k of resetKeys) localStorage.removeItem(k);
+
       const hydratedNotes = notesFromServer(data.notes);
       localStorage.setItem('userNotes', JSON.stringify(hydratedNotes));
       localStorage.setItem('anotequest_notes', JSON.stringify(hydratedNotes));
 
+      if (data.userData) {
+        cacheUserDataToLocalStorage(data.userData);
+      }
+
       toast.success('Logged in');
       navigate('/app', { replace: true });
     } catch (err) {
+      console.error('Login failed:', err);
       toast.error(err?.message || 'Authentication failed');
     } finally {
       setBusy(false);

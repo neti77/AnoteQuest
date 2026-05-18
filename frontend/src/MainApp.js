@@ -429,6 +429,21 @@ useEffect(() => {
     theme: localStorage.getItem('theme') || undefined,
   }), [userName, stats, folders, notes, images, noteStickers, todos, characters, sources, stickers, tables, drawings, trash]);
 
+  const flushUserDataSave = useCallback(async (opts = {}) => {
+    if (!getToken()) return false;
+    try {
+      showSyncing(opts.label || 'Syncing...');
+      await saveUserData(buildUserDataSnapshot({ includeImages: !!opts.includeImages }));
+      if (opts.includeImages) imagesDirtyRef.current = false;
+      showSynced();
+      return true;
+    } catch (e) {
+      console.warn('Flush save failed:', e?.message || e);
+      showSyncError();
+      return false;
+    }
+  }, [buildUserDataSnapshot, showSyncing, showSynced, showSyncError]);
+
   const scheduleUserDataSave = useCallback((reason = 'state-changed') => {
     if (!getToken()) return;
     userDataDirtyRef.current = true;
@@ -449,20 +464,17 @@ useEffect(() => {
       }
 
       userDataSaveInFlightRef.current = true;
-      showSyncing('Saving...');
       try {
-        await saveUserData(buildUserDataSnapshot({ includeImages: false }));
+        await flushUserDataSave({ includeImages: false, label: 'Saving...' });
         lastUserDataSaveAtRef.current = Date.now();
         userDataDirtyRef.current = false;
-        showSynced();
       } catch (e) {
         console.warn('UserData save failed:', e?.message || e);
-        showSyncError();
       } finally {
         userDataSaveInFlightRef.current = false;
       }
     }, 8000);
-  }, [buildUserDataSnapshot, showSyncing, showSynced, showSyncError]);
+  }, [flushUserDataSave]);
 
   const scheduleServerSync = useCallback((reason = 'notes-changed') => {
     if (!getToken()) return;
@@ -511,6 +523,33 @@ useEffect(() => {
   }, [notes, isLoaded, scheduleServerSync]);
 
   // Schedule background UserData save when state changes (images/todos/folders/etc)
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!getToken()) return;
+
+    const handler = () => {
+      try {
+        const token = getToken();
+        if (!token) return;
+        const body = JSON.stringify({ userData: buildUserDataSnapshot({ includeImages: false }) });
+        fetch('/api/userdata', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + token,
+          },
+          body,
+          keepalive: true,
+        });
+      } catch {
+        // ignore
+      }
+    };
+
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [isLoaded, buildUserDataSnapshot]);
+
   useEffect(() => {
     if (!isLoaded) return;
     if (!getToken()) return;
@@ -1107,8 +1146,7 @@ useEffect(() => {
       if (getToken()) {
         toast.loading('Syncing...');
         showSyncing('Final sync...');
-        await saveUserData(buildUserDataSnapshot({ includeImages: imagesDirtyRef.current }));
-        imagesDirtyRef.current = false;
+        await flushUserDataSave({ includeImages: imagesDirtyRef.current, label: 'Final sync...' });
         await syncAll(notes);
         toast.dismiss();
       }
@@ -1119,7 +1157,7 @@ useEffect(() => {
       localStorage.clear();
       navigate('/login', { replace: true });
     }
-  }, [notes, navigate, showSyncing, showSynced, buildUserDataSnapshot]);
+  }, [notes, navigate, showSyncing, flushUserDataSave]);
 
 
   if (!isLoaded) {

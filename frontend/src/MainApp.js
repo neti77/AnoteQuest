@@ -1,4 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { syncAll, getToken, saveUserData, getUserData } from './lib/authSync';
+import { loadCachedImages, saveCachedImages, clearCachedImages } from './lib/imageCache';
 import { Toaster } from './components/ui/sonner';
 import Header from './components/Header';
 import Canvas from './components/Canvas';
@@ -14,9 +18,11 @@ import { ScrollArea } from './components/ui/scroll-area';
 import { Trash2, RotateCcw } from 'lucide-react';
 
 function App() {
+  const navigate = useNavigate();
   const [notes, setNotes] = useState([]);
   const [folders, setFolders] = useState([]);
   const [activeFolder, setActiveFolder] = useState(null);
+  const ALL_ITEMS_FOLDER_ID = '__ALL_ITEMS__';
   const [stickers, setStickers] = useState([]);
   const [noteStickers, setNoteStickers] = useState([]);
   const [images, setImages] = useState([]);
@@ -44,6 +50,19 @@ function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [drawings, setDrawings] = useState([]);
   const timeIntervalRef = useRef(null);
+  const syncTimerRef = useRef(null);
+  const syncInFlightRef = useRef(false);
+  const syncDirtyRef = useRef(false);
+  const lastSyncAtRef = useRef(0);
+  const userDataSaveTimerRef = useRef(null);
+  const userDataSaveInFlightRef = useRef(false);
+  const userDataDirtyRef = useRef(false);
+  const lastUserDataSaveAtRef = useRef(0);
+  const lastSessionUserIdRef = useRef(localStorage.getItem('userId'));
+  const [syncUiState, setSyncUiState] = useState('idle'); // idle | syncing | synced | error
+  const [syncUiText, setSyncUiText] = useState('');
+  const syncUiTimerRef = useRef(null);
+  const imagesDirtyRef = useRef(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const [trash, setTrash] = useState([]);
   const isDrawingMode = !!drawingTool;
@@ -72,6 +91,43 @@ function App() {
     historyIndexRef.current = historyIndex;
   }, [historyIndex]);
 
+  const safeSet = (key, value) => {
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch (e) {
+      console.warn('localStorage setItem failed for', key, e?.name || e);
+      return false;
+    }
+  };
+
+  const showSyncing = useCallback((text = 'Syncing...') => {
+    if (syncUiTimerRef.current) clearTimeout(syncUiTimerRef.current);
+    setSyncUiState('syncing');
+    setSyncUiText(text);
+  }, []);
+
+  const showSynced = useCallback(() => {
+    if (syncUiTimerRef.current) clearTimeout(syncUiTimerRef.current);
+    setSyncUiState('synced');
+    setSyncUiText('All changes synced');
+    syncUiTimerRef.current = setTimeout(() => {
+      setSyncUiState('idle');
+      setSyncUiText('');
+    }, 2000);
+  }, []);
+
+  const showSyncError = useCallback((text = 'Sync failed (will retry)') => {
+    if (syncUiTimerRef.current) clearTimeout(syncUiTimerRef.current);
+    setSyncUiState('error');
+    setSyncUiText(text);
+    syncUiTimerRef.current = setTimeout(() => {
+      setSyncUiState('idle');
+      setSyncUiText('');
+    }, 4000);
+  }, []);
+
+
   // Load data from localStorage on mount
 useEffect(() => {
   console.log('Loading data from localStorage...');
@@ -81,10 +137,14 @@ useEffect(() => {
       return raw ? JSON.parse(raw) : [];
     };
 
+    const token = getToken();
+
+    const notesKey = token && localStorage.getItem('userNotes') ? 'userNotes' : 'anotequest_notes';
+
     setNotes(
-      load('anotequest_notes').map(n => ({
+      load(notesKey).map((n) => ({
         ...n,
-        position: safePosition(n.position)
+        position: safePosition(n.position),
       }))
     );
 
@@ -139,6 +199,8 @@ useEffect(() => {
       }))
     );
 
+    setDrawings(load('anotequest_drawings'));
+
     setCharacters(load('anotequest_characters'));
 
     const savedTrash = localStorage.getItem('anotequest_trash');
@@ -161,6 +223,165 @@ useEffect(() => {
     setIsLoaded(true);
   }
 }, []);
+
+  const hydrateFromServer = useCallback(async () => {
+    const shouldHydrateKey = (key, serverValue) => {
+      const raw = localStorage.getItem(key);
+      if (raw == null) return true;
+      if (raw === '[]' && Array.isArray(serverValue) && serverValue.length > 0) return true;
+      if (raw === '{}' && serverValue && typeof serverValue === 'object' && Object.keys(serverValue).length > 0) return true;
+      return false;
+    };
+    if (!getToken()) return;
+    try {
+      const userData = await getUserData();
+      if (!userData) return;
+
+      // Only fill from server when localStorage is missing (quota can prevent saving images)
+      if (shouldHydrateKey('anotequest_images', userData.images) && Array.isArray(userData.images)) {
+        setImages(userData.images.map((i) => ({
+          ...i,
+          position: safePosition(i.position),
+          size: safeSize(i.size, { width: 300, height: 200 }),
+        })));
+        const userId = localStorage.getItem('userId');
+        if (userId) saveCachedImages(userId, userData.images);
+      }
+
+      if (shouldHydrateKey('anotequest_todos', userData.todos) && Array.isArray(userData.todos)) {
+        setTodos(userData.todos.map((t) => ({ ...t, position: safePosition(t.position) })));
+      }
+
+      if (shouldHydrateKey('anotequest_note_stickers', userData.note_stickers) && Array.isArray(userData.note_stickers)) {
+        setNoteStickers(userData.note_stickers.map((ns) => ({
+          ...ns,
+          position: safePosition(ns.position),
+          size: safeSize(ns.size, { width: 200, height: 160 }),
+          paths: ns.paths || [],
+        })));
+      }
+
+      if (shouldHydrateKey('anotequest_sources', userData.sources) && Array.isArray(userData.sources)) {
+        setSources(userData.sources.map((src) => ({
+          ...src,
+          position: safePosition(src.position),
+          size: safeSize(src.size, { width: 260, height: 120 }),
+        })));
+      }
+
+      if (shouldHydrateKey('anotequest_stickers', userData.stickers) && Array.isArray(userData.stickers)) {
+        setStickers(userData.stickers.map((st) => ({
+          ...st,
+          position: safePosition(st.position),
+        })));
+      }
+
+      if (shouldHydrateKey('anotequest_tables', userData.tables) && Array.isArray(userData.tables)) {
+        setTables(userData.tables.map((t) => ({
+          ...t,
+          position: safePosition(t.position),
+          size: safeSize(t.size, { width: 400, height: 200 }),
+          data: t.data ?? [['']],
+        })));
+      }
+
+      if (shouldHydrateKey('anotequest_drawings', userData.drawings) && Array.isArray(userData.drawings)) {
+        setDrawings(userData.drawings);
+      }
+
+      if (shouldHydrateKey('anotequest_trash', userData.trash) && Array.isArray(userData.trash)) {
+        setTrash(userData.trash);
+      }
+
+      if (shouldHydrateKey('anotequest_folders', userData.folders) && Array.isArray(userData.folders)) {
+        setFolders(userData.folders);
+      }
+
+      if (shouldHydrateKey('anotequest_characters', userData.characters) && Array.isArray(userData.characters)) {
+        setCharacters(userData.characters);
+      }
+
+      if (shouldHydrateKey('anotequest_stats', userData.stats) && userData.stats) {
+        setStats(userData.stats);
+      }
+
+      if (shouldHydrateKey('anotequest_username', userData.username) && typeof userData.username === 'string') {
+        setUserName(userData.username);
+      }
+    } catch (e) {
+      console.warn('Failed to hydrate from server:', e?.message || e);
+    }
+  }, [setImages, setTodos, setNoteStickers, setSources, setFolders, setCharacters, setStats, setUserName]);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!getToken()) return;
+    hydrateFromServer();
+  }, [isLoaded, hydrateFromServer]);
+
+  // Warm image cache from IndexedDB for faster reloads (localStorage can't hold base64 images)
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!getToken()) return;
+
+    const userId = localStorage.getItem('userId');
+    if (!userId) return;
+
+    (async () => {
+      const cached = await loadCachedImages(userId);
+      if (cached && cached.length) {
+        setImages(
+          cached.map((i) => ({
+            ...i,
+            position: safePosition(i.position),
+            size: safeSize(i.size, { width: 300, height: 200 }),
+          }))
+        );
+      }
+    })();
+  }, [isLoaded]);
+
+  // Persist images to IndexedDB whenever they change (best-effort)
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!getToken()) return;
+    const userId = localStorage.getItem('userId');
+    if (!userId) return;
+    // Don't block UI; just cache
+    saveCachedImages(userId, images);
+  }, [images, isLoaded]);
+
+
+  // If user changes (different account), wipe in-memory state so we don't push previous user's data
+  useEffect(() => {
+    if (!isLoaded) return;
+    const currentUserId = localStorage.getItem('userId');
+    if (!currentUserId) return;
+    if (lastSessionUserIdRef.current && lastSessionUserIdRef.current !== currentUserId) {
+      console.warn('Detected user change. Resetting in-memory state to prevent cross-account mixing.');
+      setNotes([]);
+      setFolders([]);
+      setStickers([]);
+      setNoteStickers([]);
+      setImages([]);
+      setTables([]);
+      setTodos([]);
+      setSources([]);
+      setDrawings([]);
+      setTrash([]);
+      setStats({
+        totalNotes: 0,
+        totalWords: 0,
+        xp: 0,
+        level: 1,
+        timeSpent: 0,
+        battles: 0,
+        wins: 0,
+      });
+    }
+    lastSessionUserIdRef.current = currentUserId;
+  }, [isLoaded]);
+
 
 
   // Track time spent
@@ -185,60 +406,226 @@ useEffect(() => {
   useEffect(() => {
     if (!isLoaded) return;
     const timeout = setTimeout(() => {
-      localStorage.setItem('anotequest_notes', JSON.stringify(notes));
+      safeSet('anotequest_notes', JSON.stringify(notes));
+      if (getToken()) safeSet('userNotes', JSON.stringify(notes));
     }, 500);
     return () => clearTimeout(timeout);
   }, [notes, isLoaded]);
 
+  const buildUserDataSnapshot = useCallback((opts = {}) => ({
+    username: localStorage.getItem('anotequest_username') || userName,
+    stats,
+    folders,
+    notes,
+    images: opts.includeImages ? images : undefined,
+    note_stickers: noteStickers,
+    todos,
+    characters,
+    sources,
+    stickers,
+    tables,
+    drawings,
+    trash,
+    theme: localStorage.getItem('theme') || undefined,
+  }), [userName, stats, folders, notes, images, noteStickers, todos, characters, sources, stickers, tables, drawings, trash]);
+
+  const flushUserDataSave = useCallback(async (opts = {}) => {
+    if (!getToken()) return false;
+    try {
+      showSyncing(opts.label || 'Syncing...');
+      await saveUserData(buildUserDataSnapshot({ includeImages: !!opts.includeImages }));
+      if (opts.includeImages) imagesDirtyRef.current = false;
+      showSynced();
+      return true;
+    } catch (e) {
+      console.warn('Flush save failed:', e?.message || e);
+      showSyncError();
+      return false;
+    }
+  }, [buildUserDataSnapshot, showSyncing, showSynced, showSyncError]);
+
+  const scheduleUserDataSave = useCallback((reason = 'state-changed') => {
+    if (!getToken()) return;
+    userDataDirtyRef.current = true;
+
+    if (userDataSaveTimerRef.current) clearTimeout(userDataSaveTimerRef.current);
+    userDataSaveTimerRef.current = setTimeout(async () => {
+      if (!userDataDirtyRef.current) return;
+      if (userDataSaveInFlightRef.current) return;
+      if (!getToken()) {
+        userDataDirtyRef.current = false;
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastUserDataSaveAtRef.current < 30_000) {
+        scheduleUserDataSave('rate-limit');
+        return;
+      }
+
+      userDataSaveInFlightRef.current = true;
+      try {
+        await flushUserDataSave({ includeImages: false, label: 'Saving...' });
+        lastUserDataSaveAtRef.current = Date.now();
+        userDataDirtyRef.current = false;
+      } catch (e) {
+        console.warn('UserData save failed:', e?.message || e);
+      } finally {
+        userDataSaveInFlightRef.current = false;
+      }
+    }, 8000);
+  }, [flushUserDataSave]);
+
+  const scheduleServerSync = useCallback((reason = 'notes-changed') => {
+    if (!getToken()) return;
+    syncDirtyRef.current = true;
+
+    // Debounce changes; never sync more often than every 30s
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(async () => {
+      if (!syncDirtyRef.current) return;
+      if (syncInFlightRef.current) return;
+      if (!getToken()) {
+        syncDirtyRef.current = false;
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastSyncAtRef.current < 30_000) {
+        scheduleServerSync('rate-limit');
+        return;
+      }
+
+      syncInFlightRef.current = true;
+      showSyncing('Syncing...');
+      try {
+        await saveUserData(buildUserDataSnapshot({ includeImages: false }));
+        await syncAll(notes);
+        lastSyncAtRef.current = Date.now();
+        syncDirtyRef.current = false;
+        showSynced();
+      } catch (e) {
+        // keep dirty so we can retry later
+        console.warn('Background sync failed:', e?.message || e);
+        showSyncError();
+      } finally {
+        syncInFlightRef.current = false;
+      }
+    }, 5000);
+  }, [notes, buildUserDataSnapshot, showSyncing, showSynced, showSyncError]);
+
+  // Schedule background sync when notes change (no constant polling)
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem('anotequest_folders', JSON.stringify(folders));
+    if (!getToken()) return;
+    scheduleServerSync();
+    return () => {};
+  }, [notes, isLoaded, scheduleServerSync]);
+
+  // Schedule background UserData save when state changes (images/todos/folders/etc)
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!getToken()) return;
+
+    const handler = () => {
+      try {
+        const token = getToken();
+        if (!token) return;
+        const body = JSON.stringify({ userData: buildUserDataSnapshot({ includeImages: false }) });
+        fetch('/api/userdata', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + token,
+          },
+          body,
+          keepalive: true,
+        });
+      } catch {
+        // ignore
+      }
+    };
+
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [isLoaded, buildUserDataSnapshot]);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!getToken()) return;
+    scheduleUserDataSave('state-changed');
+  }, [
+    isLoaded,
+    folders,
+    notes,
+    images,
+    noteStickers,
+    todos,
+    characters,
+    sources,
+    stickers,
+    tables,
+    drawings,
+    trash,
+    stats,
+    scheduleUserDataSave,
+  ]);
+
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    safeSet('anotequest_folders', JSON.stringify(folders));
   }, [folders, isLoaded]);
 
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem('anotequest_stickers', JSON.stringify(stickers));
+    safeSet('anotequest_stickers', JSON.stringify(stickers));
   }, [stickers, isLoaded]);
 
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem('anotequest_note_stickers', JSON.stringify(noteStickers));
+    safeSet('anotequest_note_stickers', JSON.stringify(noteStickers));
   }, [noteStickers, isLoaded]);
 
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem('anotequest_images', JSON.stringify(images));
+    safeSet('anotequest_images', JSON.stringify(images));
   }, [images, isLoaded]);
 
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem('anotequest_sources', JSON.stringify(sources));
+    safeSet('anotequest_sources', JSON.stringify(sources));
   }, [sources, isLoaded]);
 
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem('anotequest_tables', JSON.stringify(tables));
+    safeSet('anotequest_tables', JSON.stringify(tables));
   }, [tables, isLoaded]);
 
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem('anotequest_todos', JSON.stringify(todos));
+    safeSet('anotequest_todos', JSON.stringify(todos));
   }, [todos, isLoaded]);
 
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem('anotequest_characters', JSON.stringify(characters));
+    safeSet('anotequest_characters', JSON.stringify(characters));
   }, [characters, isLoaded]);
 
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem('anotequest_stats', JSON.stringify(stats));
+    safeSet('anotequest_stats', JSON.stringify(stats));
   }, [stats, isLoaded]);
 
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem('anotequest_trash', JSON.stringify(trash));
+    safeSet('anotequest_trash', JSON.stringify(trash));
   }, [trash, isLoaded]);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    safeSet('anotequest_drawings', JSON.stringify(drawings));
+  }, [drawings, isLoaded]);
 
   // Save history for undo/redo (board-wide, last 10 steps)
   useEffect(() => {
@@ -372,7 +759,7 @@ useEffect(() => {
 
   const handleNameSubmit = useCallback((name) => {
     setUserName(name);
-    localStorage.setItem('anotequest_username', name);
+    safeSet('anotequest_username', name);
     setShowNameInput(false);
   }, []);
 
@@ -510,16 +897,19 @@ useEffect(() => {
       folderId: activeFolder,
       createdAt: new Date().toISOString()
     };
+    imagesDirtyRef.current = true;
     setImages(prev => [...prev, newImage]);
   }, [activeFolder]);
 
   const updateImage = useCallback((id, updates) => {
+    imagesDirtyRef.current = true;
     setImages(prev => prev.map(img => 
       img.id === id ? { ...img, ...updates } : img
     ));
   }, []);
 
   const deleteImage = useCallback((id) => {
+    imagesDirtyRef.current = true;
     setImages(prev => {
       const img = prev.find(i => i.id === id);
       if (img) addToTrash('image', img);
@@ -697,9 +1087,11 @@ useEffect(() => {
 
   // Filter notes by folder and search
   const filteredNotes = useMemo(() => {
-    let result = activeFolder 
-      ? notes.filter(note => note.folderId === activeFolder)
-      : notes.filter(note => !note.folderId); // Root folder shows only unassigned notes
+    let result = activeFolder === ALL_ITEMS_FOLDER_ID
+      ? notes
+      : activeFolder != null
+        ? notes.filter((note) => note.folderId === activeFolder)
+        : notes.filter((note) => !note.folderId);
     
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
@@ -714,34 +1106,58 @@ useEffect(() => {
 
   // Filter other items by folder (each folder has its own canvas)
   const filteredStickers = useMemo(() => {
-    return activeFolder 
-      ? stickers.filter(s => s.folderId === activeFolder)
-      : stickers.filter(s => !s.folderId);
+    if (activeFolder === ALL_ITEMS_FOLDER_ID) return stickers;
+    return activeFolder != null
+      ? stickers.filter((st) => st.folderId === activeFolder)
+      : stickers.filter((st) => !st.folderId);
   }, [stickers, activeFolder]);
 
   const filteredImages = useMemo(() => {
-    return activeFolder 
-      ? images.filter(i => i.folderId === activeFolder)
-      : images.filter(i => !i.folderId);
+    if (activeFolder === ALL_ITEMS_FOLDER_ID) return images;
+    return activeFolder != null
+      ? images.filter((i) => i.folderId === activeFolder)
+      : images.filter((i) => !i.folderId);
   }, [images, activeFolder]);
 
   const filteredTables = useMemo(() => {
-    return activeFolder 
-      ? tables.filter(t => t.folderId === activeFolder)
-      : tables.filter(t => !t.folderId);
+    if (activeFolder === ALL_ITEMS_FOLDER_ID) return tables;
+    return activeFolder != null
+      ? tables.filter((t) => t.folderId === activeFolder)
+      : tables.filter((t) => !t.folderId);
   }, [tables, activeFolder]);
 
   const filteredSources = useMemo(() => {
-    return activeFolder
-      ? sources.filter(s => s.folderId === activeFolder)
-      : sources.filter(s => !s.folderId);
+    if (activeFolder === ALL_ITEMS_FOLDER_ID) return sources;
+    return activeFolder != null
+      ? sources.filter((src) => src.folderId === activeFolder)
+      : sources.filter((src) => !src.folderId);
   }, [sources, activeFolder]);
 
   const filteredTodos = useMemo(() => {
-    return activeFolder 
-      ? todos.filter(t => t.folderId === activeFolder)
-      : todos.filter(t => !t.folderId);
+    if (activeFolder === ALL_ITEMS_FOLDER_ID) return todos;
+    return activeFolder != null
+      ? todos.filter((t) => t.folderId === activeFolder)
+      : todos.filter((t) => !t.folderId);
   }, [todos, activeFolder]);
+
+
+  const handleLogout = useCallback(async () => {
+    try {
+      if (getToken()) {
+        toast.loading('Syncing...');
+        showSyncing('Final sync...');
+        await flushUserDataSave({ includeImages: imagesDirtyRef.current, label: 'Final sync...' });
+        await syncAll(notes);
+        toast.dismiss();
+      }
+    } catch (e) {
+      toast.dismiss();
+      toast.error(e?.message || 'Final sync failed');
+    } finally {
+      localStorage.clear();
+      navigate('/login', { replace: true });
+    }
+  }, [notes, navigate, showSyncing, flushUserDataSave]);
 
 
   if (!isLoaded) {
@@ -754,7 +1170,8 @@ useEffect(() => {
 
   return (
     <div className="h-screen overflow-hidden flex flex-col bg-background pt-14">
-      <Header 
+
+      <Header
         stats={stats}
         isPremium={isPremium}
         isDrawingMode={isDrawingMode}
@@ -775,6 +1192,7 @@ useEffect(() => {
         deleteFolder={deleteFolder}
         showFolderView={showFolderView}
         setShowFolderView={setShowFolderView}
+      onLogout={handleLogout}
       />
       
       {/* Folder View Modal */}
@@ -805,9 +1223,29 @@ useEffect(() => {
                     <span className="text-3xl">📝</span>
                   </div>
                   <span className="text-sm font-medium text-center">All Notes</span>
-                  <span className="text-xs text-muted-foreground mt-1">{notes.length} notes</span>
+                  <span className="text-xs text-muted-foreground mt-1">{notes.filter(n => !n.folderId).length} notes</span>
                 </div>
                 
+                
+                {/* Everything (all folders) */}
+                <div
+                  onClick={() => {
+                    setActiveFolder(ALL_ITEMS_FOLDER_ID);
+                    setShowFolderView(false);
+                  }}
+                  className={`group cursor-pointer flex flex-col items-center p-4 rounded-xl border-2 transition-all hover:shadow-lg hover:scale-105 ${
+                    activeFolder === ALL_ITEMS_FOLDER_ID
+                      ? 'border-primary bg-primary/10'
+                      : 'border-border bg-card hover:border-primary/50'
+                  }`}
+                >
+                  <div className="w-16 h-16 flex items-center justify-center rounded-xl bg-primary/20 mb-3">
+                    <span className="text-3xl">🌐</span>
+                  </div>
+                  <span className="text-sm font-medium text-center">Everything</span>
+                  <span className="text-xs text-muted-foreground mt-1">{notes.length} notes</span>
+                </div>
+
                 {/* Existing folders */}
                 {folders.map(folder => (
                   <div
@@ -935,6 +1373,21 @@ useEffect(() => {
             onClose={() => setCharacterPanelOpen(false)}
           />
         )}
+        {(syncUiState === 'syncing' || syncUiState === 'synced' || syncUiState === 'error') && (
+        <div
+          data-anotequest-sync-indicator
+          className={`fixed bottom-4 right-4 z-50 rounded-md px-3 py-2 text-sm shadow-lg border ${
+            syncUiState === 'error'
+              ? 'bg-destructive text-destructive-foreground border-destructive/40'
+              : syncUiState === 'synced'
+                ? 'bg-emerald-600 text-white border-emerald-700/40'
+                : 'bg-card text-foreground border-border'
+          }`}
+        >
+          {syncUiText || (syncUiState === 'syncing' ? 'Syncing...' : syncUiState === 'synced' ? 'All changes synced' : 'Sync failed')}
+        </div>
+      )}
+
       </div>
 
       {/* Modals */}

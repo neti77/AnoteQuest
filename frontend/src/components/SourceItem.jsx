@@ -127,7 +127,7 @@ export const SourceItem = React.memo(function SourceItem({
       try {
         // Using jsonlink.io free tier (no API key needed for basic usage)
         const response = await fetch(
-          `https://jsonlink.io/api/extract?url=${encodeURIComponent(getHref)}`
+          `/api/link-preview?url=${encodeURIComponent(getHref)}`
         );
         if (response.ok) {
           const data = await response.json();

@@ -1,14 +1,14 @@
 FROM node:18-alpine
-
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-RUN npm ci --only=production
+# Copy package files first to take advantage of Docker caching
+COPY package*.json ./
 
-COPY server.js .
+# Clean install dependencies
+RUN npm install --production
+
+# Copy EVERYTHING else inside the backend folder (server.js, scripts, requirements, etc.)
+COPY . .
 
 EXPOSE 3000
-
-ENV NODE_ENV=production
-
 CMD ["node", "server.js"]

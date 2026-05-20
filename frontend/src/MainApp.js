@@ -16,7 +16,13 @@ import { Button } from './components/ui/button';
 import { Badge } from './components/ui/badge';
 import { ScrollArea } from './components/ui/scroll-area';
 import { Trash2, RotateCcw } from 'lucide-react';
+// Example config or API setup file
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
+export const fetchNotes = async () => {
+  const response = await fetch(`${API_BASE_URL}/api/notes`);
+  return response.json();
+};
 function App() {
   const navigate = useNavigate();
   const [notes, setNotes] = useState([]);

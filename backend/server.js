@@ -11,7 +11,10 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 10000;
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Server running on port ${PORT}`);
+});
 const MONGODB_URI = process.env.MONGODB_URI || process.env.MONGO_URI;
 const { JWT_SECRET } = process.env;
 

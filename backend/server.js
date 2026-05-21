@@ -8,10 +8,32 @@ const jwt = require('jsonwebtoken');
 require('dotenv').config({ path: process.env.ENV_PATH || path.join(__dirname, '..', '.env') });
 
 const app = express();
-app.use(cors());
+
+// --- CONSOLIDATED CORS CONFIGURATION ---
+const allowedOrigins = [
+  'http://localhost:5173', 
+  'https://anote-quest-3k65.vercel.app'
+];
+
+app.use(cors({
+  origin: function (origin, callback) {
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.indexOf(origin) === -1) {
+      const msg = 'The CORS policy for this site does not allow access from the specified Origin.';
+      return callback(new Error(msg), false);
+    }
+    return callback(null, true);
+  },
+  credentials: true
+}));
+
 app.use(express.json({ limit: '50mb' }));
 
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 10000;
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Server running on port ${PORT}`);
+});
+
 const MONGODB_URI = process.env.MONGODB_URI || process.env.MONGO_URI;
 const { JWT_SECRET } = process.env;
 
@@ -205,7 +227,7 @@ app.get('/api/userdata', authRequired, async (req, res) => {
   res.json({ userData });
 });
 
-// Upsert user data (partial updates supported; fields omitted are left unchanged)
+// Upsert user data
 app.post('/api/userdata', authRequired, async (req, res) => {
   const payload = req.body?.userData;
   if (!payload || typeof payload !== 'object') return res.status(400).json({ error: 'userData required' });
@@ -334,27 +356,3 @@ app.post('/api/upload-backup', authRequired, async (req, res) => {
 if (process.env.SERVE_FRONTEND === 'true' || process.env.NODE_ENV === 'production') {
   serveFrontendIfBuilt();
 }
-
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
-const express = require('express');
-const cors = require('cors');
-const app = express();
-
-// Allow requests from localhost (for dev) and your live frontend
-const allowedOrigins = [
-  'http://localhost:5173', 
-  'https://anote-quest-3k65.vercel.app' // Replace with your actual Vercel URL
-];
-
-app.use(cors({
-  origin: function (origin, callback) {
-    // Allow requests with no origin (like mobile apps or curl requests)
-    if (!origin) return callback(null, true);
-    if (allowedOrigins.indexOf(origin) === -1) {
-      const msg = 'The CORS policy for this site does not allow access from the specified Origin.';
-      return callback(new Error(msg), false);
-    }
-    return callback(null, true);
-  },
-  credentials: true
-}));

@@ -1,6 +1,8 @@
-// Change line 1 from process.env to import.meta.env
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:10000';
-export function getToken() {
+
+const API_BASE = 
+  import.meta.env?.VITE_API_BASE_URL || 
+  process.env?.REACT_APP_API_BASE || 
+  'http://localhost:10000';export function getToken() {
   return localStorage.getItem('token');
 }
 

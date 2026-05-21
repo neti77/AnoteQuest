@@ -355,4 +355,4 @@ app.post('/api/upload-backup', authRequired, async (req, res) => {
 
 if (process.env.SERVE_FRONTEND === 'true' || process.env.NODE_ENV === 'production') {
   serveFrontendIfBuilt();
-}
+

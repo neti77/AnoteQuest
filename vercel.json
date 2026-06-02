@@ -1,0 +1,9 @@
+{
+  "redirects": [
+    {
+      "source": "/(.*)",
+      "destination": "https://anotequest.com/$1",
+      "permanent": true
+    }
+  ]
+}

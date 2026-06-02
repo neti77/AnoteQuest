@@ -26,12 +26,21 @@ export default function Landing() {
         </p>
 
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
-          <Link
-            to={isLoggedIn() ? "/app" : "/login"}
-            className="inline-flex items-center justify-center rounded bg-indigo-600 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
-          >
-            {isLoggedIn() ? "Open app" : "Get started"}
-          </Link>
+          {isLoggedIn() ? (
+            <Link
+              to="/app"
+              className="inline-flex items-center justify-center rounded bg-indigo-600 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
+            >
+              Open app
+            </Link>
+          ) : (
+            <a
+              href="https://anotequest.com/login"
+              className="inline-flex items-center justify-center rounded bg-indigo-600 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
+            >
+              Get started
+            </a>
+          )}
         </div>
       </div>
     </main>
